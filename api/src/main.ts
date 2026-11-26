@@ -50,7 +50,7 @@ const app = new Elysia()
     .get('/', () => new Response(cachedIndex, { headers: { 'Content-Type': 'text/html' } }))
     .get('/&', () => new Response(cachedIndex, { headers: { 'Content-Type': 'text/html' } }))
     .get('/&/*', () => new Response(cachedIndex, { headers: { 'Content-Type': 'text/html' } }))
-    .all('/*', ({ path: p, cookie: { cp }, query: { d, x }, headers: { accept } }) => {
+    .all('/*', ({ path: p, cookie: { cp }, query: { d, x }, headers: { accept, range: rangeHeader } }) => {
         const requestedPath = path.join(fileDir, decodeURIComponent(p));
         if (!requestedPath.startsWith(fileDir + path.sep)) return new Response(null, { status: 404 });
         if (requestedPath.endsWith('.auth') || requestedPath.endsWith('.DS_Store')) return new Response(null, { status: 404 });
@@ -80,12 +80,31 @@ const app = new Elysia()
                 }
             }
 
-            return new Response(fs.createReadStream(requestedPath), {
-                headers: {
-                    'content-type': serveAsTxt.includes(getExt(requestedPath)) ? 'text/plain' : (mime.getType(requestedPath) || 'application/octet-stream'),
-                    'content-disposition': typeof d === 'string' ? `attachment; filename="${getNameExt(requestedPath)}` : 'inline'
-                }
-            });
+            const size = fs.statSync(requestedPath).size;
+            const range = rangeHeader?.match(/^bytes=(\d*)-(\d*)$/);
+
+            let start = 0;
+            let end = size - 1;
+
+            if (range) {
+                if (range[1]) {
+                    start = Number(range[1]);
+                    if (range[2]) end = Math.min(Number(range[2]), size - 1);
+                } else if (range[2]) start = Math.max(size - Number(range[2]), 0);
+
+                if (start > end || start >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+            }
+
+            const headers: Record<string, string> = {
+                'content-type': serveAsTxt.includes(getExt(requestedPath)) ? 'text/plain' : (mime.getType(requestedPath) || 'application/octet-stream'),
+                'content-disposition': typeof d === 'string' ? `attachment; filename="${getNameExt(requestedPath)}"` : 'inline',
+                'accept-ranges': 'bytes',
+                'content-length': String(size ? end - start + 1 : 0)
+            };
+
+            if (range) headers['content-range'] = `bytes ${start}-${end}/${size}`;
+
+            return new Response(size ? fs.createReadStream(requestedPath, { start, end }) : null, { status: range ? 206 : 200, headers });
         }
 
         if (accept?.includes('text/html')) return new Response(
