@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import fileManager from '@/managers/FileManager';
 
 import { getExt, getName } from '@/shared/pathUtil';
-import { codeExtensions, getFileIcon } from '@/lib/utils';
+import { codeExtensions, getFileIcon, imageExtensions } from '@/lib/utils';
 
 import api, { errorFrom } from '@/lib/eden';
 import { shadd } from '@/lib/shadd';
@@ -276,13 +276,35 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                 </ContextMenuContent> : <ContextMenuContent className='p-2'>
                     <ContextMenuItem onClick={() => window.open(location.origin + node.fullPath)}>Open in New Tab</ContextMenuItem>
                     <ContextMenuItem onClick={() => window.open(location.origin + node.fullPath + '?d')}>Download</ContextMenuItem>
-                    {codeExtensions.includes(inferredExtension) && <ContextMenuItem onClick={async () => {
-                        fetch('/api/file/pull/contents', {
+                    {(codeExtensions.includes(inferredExtension) || imageExtensions.includes(inferredExtension) || (navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0)) && <ContextMenuItem onClick={() => {
+                        if (!codeExtensions.includes(inferredExtension) && !imageExtensions.includes(inferredExtension)) return api.file.pull.url.post({ path: node.fullPath }).then((res) => {
+                            if (!res.data) return alert('failed to copy file');
+                            const shortcutUrl = `shortcuts://run-shortcut?name=copyvideo&input=text&text=${encodeURIComponent(new URL(res.data.url, location.origin).href)}`;
+                            if (localStorage.getItem('hideShortcutHelp')) location.href = shortcutUrl;
+                            else fileManager.setPendingShortcut(shortcutUrl);
+                        });
+
+                        if (codeExtensions.includes(inferredExtension)) return fetch('/api/file/pull/contents', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ path: fileManager.currentFilePath })
-                        }).then(res => res.text()).then(text => navigator.clipboard.writeText(text)).catch(() => alert('failed to load file content'));
-                    }}>Copy Contents</ContextMenuItem>}
+                            body: JSON.stringify({ path: node.fullPath })
+                        }).then(res => res.ok ? res.text() : Promise.reject()).then(text => navigator.clipboard.writeText(text)).catch(() => alert('failed to copy file'));
+
+                        const png = api.file.pull.url.post({ path: node.fullPath }).then(async (res) => {
+                            const image = new Image();
+                            image.src = res.data!.url;
+                            await image.decode();
+
+                            const canvas = document.createElement('canvas');
+                            canvas.width = image.naturalWidth || 512;
+                            canvas.height = image.naturalHeight || 512;
+                            canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+                            return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(), 'image/png'));
+                        });
+
+                        navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).catch(() => alert('failed to copy file'));
+                    }}>Copy</ContextMenuItem>}
                     <ContextMenuSeparator />
                     <ContextMenuItem onClick={() => navigator.clipboard.writeText(node.fullPath)}>Copy Path</ContextMenuItem>
                     <ContextMenuItem onClick={() => navigator.clipboard.writeText(location.origin + node.fullPath)}>Copy URL</ContextMenuItem>

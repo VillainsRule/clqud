@@ -5,7 +5,13 @@ import { observer } from 'mobx-react-lite'
 
 import { Editor } from '@monaco-editor/react'
 
+import Check from 'lucide-react/icons/check'
+import Copy from 'lucide-react/icons/copy'
+
 import { Button } from './components/ui/button'
+import { Checkbox } from './components/ui/checkbox'
+import { Label } from './components/ui/label'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog'
 
 import authManager from './managers/AuthManager'
 import fileManager from './managers/FileManager'
@@ -30,6 +36,7 @@ const Container = observer(function Container({ element: Element, isAsset }: { e
     const location = useLocation();
     const dragCounterRef = useRef(0);
     const bodyDragCounterRef = useRef(0);
+    const shortcutContinueRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         if (!location.pathname.includes('auth') && !authManager.loggedIn) window.location.href = '/&/auth';
@@ -48,6 +55,8 @@ const Container = observer(function Container({ element: Element, isAsset }: { e
     }, [location.pathname]);
 
     const [bodyDraggedOver, setBodyDraggedOver] = useState(false);
+    const [hideShortcutHelp, setHideShortcutHelp] = useState(true);
+    const [scriptCopied, setScriptCopied] = useState(false);
 
     const handleDragEnter = (e: React.DragEvent) => {
         if (!e.dataTransfer.types.includes('Files')) return;
@@ -139,11 +148,53 @@ const Container = observer(function Container({ element: Element, isAsset }: { e
             </div>
 
             <UploadQueue />
+
+            <Dialog open={!!fileManager.pendingShortcut} onOpenChange={(isOpen) => !isOpen && fileManager.setPendingShortcut('')}>
+                <DialogContent onOpenAutoFocus={(e) => (e.preventDefault(), shortcutContinueRef.current?.focus())}>
+                    <DialogHeader>
+                        <DialogTitle>this needs a native shortcut</DialogTitle>
+                        <DialogDescription>you only need to set this up once</DialogDescription>
+                    </DialogHeader>
+
+                    <ol className='list-decimal pl-5 text-sm text-left space-y-1 w-full'>
+                        <li><a className='underline' href='shortcuts://create-shortcut'>create a new shortcut</a> and name it "copyvideo"</li>
+                        <li>add the "Run Shell Script" action</li>
+                        <li>set "Input" to Shortcut Input</li>
+                        <li>paste in this script (turn on "Allow Running Scripts" in Shortcuts settings if asked)</li>
+                    </ol>
+
+                    <div className='relative w-full min-w-0'>
+                        <pre className='overflow-x-auto rounded-md bg-muted p-3 pt-10 text-xs text-left'>{shortcutScript}</pre>
+                        <Button variant='ghost' size='icon' className='absolute top-1 right-1 h-8 w-8' aria-label='copy script' onClick={() => navigator.clipboard.writeText(shortcutScript).then(() => {
+                            setScriptCopied(true);
+                            setTimeout(() => setScriptCopied(false), 1000);
+                        })}>
+                            {scriptCopied ? <Check className='w-3.75 h-3.75' /> : <Copy className='w-3.75 h-3.75' />}
+                        </Button>
+                    </div>
+
+                    <div className='flex items-center gap-3'>
+                        <Checkbox id='hideShortcutHelp' checked={hideShortcutHelp} onCheckedChange={(isChecked) => setHideShortcutHelp(!!isChecked)} />
+                        <Label htmlFor='hideShortcutHelp'>don't show this again</Label>
+                    </div>
+
+                    <Button ref={shortcutContinueRef} onClick={() => {
+                        if (hideShortcutHelp) localStorage.setItem('hideShortcutHelp', '1');
+                        window.location.href = fileManager.pendingShortcut;
+                        fileManager.setPendingShortcut('');
+                    }}>continue</Button>
+                </DialogContent>
+            </Dialog>
         </div>
     )
 });
 
 const hasCookie = document.cookie.split(';').some((cookie) => cookie.trim().startsWith('cp='));
+
+const shortcutScript = `url=$(cat)
+case "$url" in ${location.origin}/*) ;; *) exit 1 ;; esac
+file="$TMPDIR/$(basename "\${url%%\\?*}")"
+curl -fsS "$url" -o "$file" && osascript -e 'on run argv' -e 'set the clipboard to POSIX file (item 1 of argv)' -e 'end run' "$file"`;
 
 const App = observer(function App() {
     if (hasCookie) {

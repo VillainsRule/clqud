@@ -40,6 +40,8 @@ class FileManager {
 
     sidebarOpen: boolean = false;
 
+    pendingShortcut: string = '';
+
     uploads: UploadTask[] = [];
     private activeUploads: number = 0;
     private uploadWaiters: (() => void)[] = [];
@@ -61,6 +63,10 @@ class FileManager {
     setCreating(type: 'file' | 'folder' | null, path?: string) {
         this.creatingType = type;
         this.creatingPath = path ?? null;
+    }
+
+    setPendingShortcut(url: string) {
+        this.pendingShortcut = url;
     }
 
     setDragHover(path: string | null) {
