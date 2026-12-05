@@ -34,7 +34,6 @@ class FileManager {
     isDraggingExternal: boolean = false;
 
     internalDragPath: string | null = null;
-    internalDragHoverPath: string | null = null;
 
     creatingType: 'file' | 'folder' | null = null;
     creatingPath: string | null = null;
@@ -64,8 +63,8 @@ class FileManager {
         this.creatingPath = path ?? null;
     }
 
-    setInternalDragHover(path: string | null) {
-        this.internalDragHoverPath = path;
+    setDragHover(path: string | null) {
+        this.dragHoverPath = path;
     }
 
     async moveFile(draggedPath: string, targetFolderPath: string) {

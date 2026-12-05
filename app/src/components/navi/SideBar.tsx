@@ -24,15 +24,15 @@ import type { TreeNode } from '@/types';
 
 let globalExpandTimer: ReturnType<typeof setTimeout> | null = null;
 
-function setInternalDragHover(path: string | null, expandFn?: () => void) {
-    if (fileManager.internalDragHoverPath === path) return;
+function setDragHover(path: string | null, expandFn?: () => void) {
+    if (fileManager.dragHoverPath === path) return;
 
     if (globalExpandTimer) {
         clearTimeout(globalExpandTimer);
         globalExpandTimer = null;
     }
 
-    fileManager.setInternalDragHover(path);
+    fileManager.setDragHover(path);
 
     if (path && expandFn) globalExpandTimer = setTimeout(() => {
         expandFn();
@@ -79,9 +79,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
     const isCreatingInThisFolder = fileManager.creatingType && fileManager.creatingPath === node.fullPath;
     const inferredExtension = getExt(node.name);
 
-    const isExternalDropTarget = fileManager.isDraggingExternal && node.type === 'folder' && fileManager.dragHoverPath === node.fullPath;
-    const isInternalDropTarget = node.type === 'folder' && fileManager.internalDragHoverPath === node.fullPath && fileManager.internalDragPath !== node.fullPath;
-    const isDropTarget = isExternalDropTarget || isInternalDropTarget;
+    const isDropTarget = node.type === 'folder' && fileManager.dragHoverPath === node.fullPath && (fileManager.isDraggingExternal || !!fileManager.internalDragPath);
 
     const handleDragStart = (e: React.DragEvent) => {
         fileManager.internalDragPath = node.fullPath;
@@ -90,31 +88,46 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
         e.stopPropagation();
     };
 
-    const handleDrop = (e: React.DragEvent, targetPath: string) => {
-        if (fileManager.isDraggingExternal) {
-            if (!e.dataTransfer.files.length) return;
-            e.preventDefault();
-            e.stopPropagation();
-            fileManager.uploadFiles(e.dataTransfer.files, targetPath).then(() => {
-                fileManager.isDraggingExternal = false;
-                fileManager.dragHoverPath = null;
-            });
-            setIsExpanded(true);
+    const isInsideDragged = () => {
+        const draggedPath = fileManager.internalDragPath;
+        return !!draggedPath && (node.fullPath === draggedPath || node.fullPath.startsWith(draggedPath + '/'));
+    };
+
+    const handleDragOver = (e: React.DragEvent) => {
+        const isExternal = e.dataTransfer.types.includes('Files');
+        if (!isExternal && !fileManager.internalDragPath) return;
+
+        e.stopPropagation();
+        if (!isExternal && isInsideDragged()) return setDragHover(null);
+
+        e.preventDefault();
+        e.dataTransfer.dropEffect = isExternal ? 'copy' : 'move';
+        setDragHover(node.fullPath, () => setIsExpanded(true));
+    };
+
+    const handleDragLeave = (e: React.DragEvent) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        if (fileManager.dragHoverPath === node.fullPath) setDragHover(null);
+    };
+
+    const handleDrop = (e: React.DragEvent) => {
+        if (e.dataTransfer.types.includes('Files')) {
+            if (fileManager.dragHoverPath === node.fullPath) setIsExpanded(true);
+            if (globalExpandTimer) clearTimeout(globalExpandTimer);
             return;
         }
 
-        const draggedPath = fileManager.internalDragPath ?? e.dataTransfer.getData('text/plain');
+        const draggedPath = fileManager.internalDragPath;
         if (!draggedPath) return;
-        if (draggedPath === targetPath) return;
-        if (targetPath.startsWith(draggedPath + '/')) return;
 
         e.preventDefault();
         e.stopPropagation();
+        setDragHover(null);
+        if (isInsideDragged()) return;
 
-        fileManager.moveFile(draggedPath, targetPath);
-        setIsExpanded(true);
-        setInternalDragHover(null);
+        fileManager.moveFile(draggedPath, node.fullPath);
         fileManager.internalDragPath = null;
+        setIsExpanded(true);
     };
 
     const handleCreateFile = async () => {
@@ -193,6 +206,9 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
         <div
             className={isDropTarget ? 'bg-primary/10 transition-colors' : 'transition-colors'}
             style={isDropTarget ? { outline: '2px solid var(--primary)', outlineOffset: '-2px', borderRadius: '6px' } : {}}
+            onDragOver={node.type === 'folder' ? handleDragOver : undefined}
+            onDragLeave={node.type === 'folder' ? handleDragLeave : undefined}
+            onDrop={node.type === 'folder' ? handleDrop : undefined}
         >
             <ContextMenu>
                 <ContextMenuTrigger>
@@ -200,58 +216,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                         draggable={level > 0}
                         onClick={() => node.type === 'folder' ? setIsExpanded(!isExpanded) : (fileManager.select(node.fullPath), navigate('/&/file'), fileManager.sidebarOpen = false)}
                         onDragStart={level > 0 ? handleDragStart : undefined}
-                        onDragEnd={level > 0 ? () => (fileManager.internalDragPath = null, setInternalDragHover(null)) : undefined}
-                        onDragEnter={(e) => {
-                            if (node.type !== 'folder') return;
-
-                            if (fileManager.isDraggingExternal) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                fileManager.dragHoverPath = node.fullPath;
-                                if (globalExpandTimer) clearTimeout(globalExpandTimer);
-                                globalExpandTimer = setTimeout(() => { setIsExpanded(true); globalExpandTimer = null; }, 1000);
-                                return;
-                            }
-
-                            if (fileManager.internalDragPath && fileManager.internalDragPath !== node.fullPath && !node.fullPath.startsWith(fileManager.internalDragPath + '/')) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setInternalDragHover(node.fullPath, () => setIsExpanded(true));
-                            }
-                        }}
-                        onDragLeave={(e) => {
-                            if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-
-                            if (fileManager.isDraggingExternal && fileManager.dragHoverPath === node.fullPath) {
-                                fileManager.dragHoverPath = null;
-                                if (globalExpandTimer) { clearTimeout(globalExpandTimer); globalExpandTimer = null; }
-                                return;
-                            }
-
-                            if (fileManager.internalDragHoverPath === node.fullPath)
-                                setInternalDragHover(null);
-                        }}
-                        onDragOver={(e) => {
-                            if (node.type !== 'folder') return;
-
-                            if (fileManager.isDraggingExternal) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                e.dataTransfer.dropEffect = 'copy';
-                                return;
-                            }
-
-                            if (
-                                fileManager.internalDragPath &&
-                                fileManager.internalDragPath !== node.fullPath &&
-                                !node.fullPath.startsWith(fileManager.internalDragPath + '/')
-                            ) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                e.dataTransfer.dropEffect = 'move';
-                            }
-                        }}
-                        onDrop={(e) => node.type === 'folder' && handleDrop(e, node.fullPath)}
+                        onDragEnd={level > 0 ? () => (fileManager.internalDragPath = null, setDragHover(null)) : undefined}
                         className='flex w-full items-center py-1.5 px-3 text-md hover:bg-accent hover:text-accent-foreground rounded-md transition-colors text-left justify-between'
                         style={{ paddingLeft: `${level * 16 + 12}px` }}
                     >
@@ -340,39 +305,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                 </ContextMenuContent>}
             </ContextMenu>
 
-            {node.type === 'folder' && isExpanded && node.children && <div
-                onDragEnter={(e) => {
-                    if (fileManager.isDraggingExternal) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        fileManager.dragHoverPath = node.fullPath;
-                        return;
-                    }
-                    if (fileManager.internalDragPath && fileManager.internalDragPath !== node.fullPath && !node.fullPath.startsWith(fileManager.internalDragPath + '/')) {
-                        e.stopPropagation();
-                        setInternalDragHover(node.fullPath, () => setIsExpanded(true));
-                    }
-                }}
-                onDragOver={(e) => {
-                    if (fileManager.isDraggingExternal) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        e.dataTransfer.dropEffect = 'copy';
-                        return;
-                    }
-                    if (fileManager.internalDragPath && fileManager.internalDragPath !== node.fullPath && !node.fullPath.startsWith(fileManager.internalDragPath + '/')) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        e.dataTransfer.dropEffect = 'move';
-                    }
-                }}
-                onDragLeave={(e) => {
-                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-                    if (fileManager.isDraggingExternal && fileManager.dragHoverPath === node.fullPath) { fileManager.dragHoverPath = null; return; }
-                    if (fileManager.internalDragHoverPath === node.fullPath) setInternalDragHover(null);
-                }}
-                onDrop={(e) => handleDrop(e, node.fullPath)}
-            >
+            {node.type === 'folder' && isExpanded && node.children && <div>
                 {isCreatingInThisFolder && (
                     <div
                         className={'flex w-full items-center gap-2 py-1.5 px-3 text-md rounded-md transition-colors text-left bg-accent'}
