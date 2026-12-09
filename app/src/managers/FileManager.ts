@@ -1,4 +1,4 @@
-import { makeAutoObservable } from 'mobx';
+import { configure, makeAutoObservable } from 'mobx';
 
 import { getFileSize } from '@/lib/utils';
 
@@ -19,6 +19,8 @@ const MAX_CONCURRENT_UPLOADS = 3;
 const MAX_VISIBLE_UPLOADS = 3;
 const MIN_SHOWN_MS = 2000;
 const CHUNK_SIZE = 80 * 1024 * 1024;
+
+configure({ enforceActions: 'never' });
 
 class FileManager {
     tree: TreeNode = { name: '/', fullPath: '/', type: 'folder', children: [] };
@@ -88,8 +90,7 @@ class FileManager {
         if (res.error) return alert('error moving file: ' + errorFrom(res));
         await this.fetchTree();
 
-        this.fileHistory = this.fileHistory.map(e => e === draggedPath ? newPath : e);
-        if (this.currentFilePath === draggedPath) this.select(newPath, true);
+        this.followRename(draggedPath, newPath);
     }
 
     async renameFile(oldPath: string, newName: string) {
@@ -100,8 +101,14 @@ class FileManager {
         if (res.error) return alert('error renaming file: ' + errorFrom(res));
         await this.fetchTree();
 
-        this.fileHistory = this.fileHistory.map(e => e === oldPath ? newPath : e);
-        if (this.currentFilePath === oldPath) this.select(newPath, true);
+        this.followRename(oldPath, newPath);
+    }
+
+    private followRename(oldPath: string, newPath: string) {
+        const remap = (path: string) => path === oldPath || path.startsWith(`${oldPath}/`) ? newPath + path.slice(oldPath.length) : path;
+
+        this.fileHistory = this.fileHistory.map(remap);
+        if (remap(this.currentFilePath) !== this.currentFilePath) this.select(remap(this.currentFilePath), true);
     }
 
     private sendChunk(uploadId: string, path: string, chunkIndex: number, totalChunks: number, chunk: Blob, onProgress: (loaded: number) => void): Promise<void> {
@@ -138,7 +145,7 @@ class FileManager {
     }
 
     async uploadFiles(files: FileList | File[], targetPath: string, useRelativePath = false) {
-        const fileArray = Array.from(files);
+        const fileArray = Array.from(files).filter(file => file.name !== '.DS_Store');
         if (!fileArray.length) return;
 
         const entries = fileArray.map(file => {
@@ -165,9 +172,10 @@ class FileManager {
         task.status = 'uploading';
 
         let doneBytes = 0;
+        const errors: string[] = [];
 
-        try {
-            for (const entry of entries) {
+        for (const entry of entries) {
+            try {
                 const uploadId = crypto.randomUUID();
                 const totalChunks = Math.max(1, Math.ceil(entry.file.size / CHUNK_SIZE));
                 let fileLoaded = 0;
@@ -179,16 +187,16 @@ class FileManager {
                     });
                     fileLoaded += chunk.size;
                 }
-
-                doneBytes += entry.file.size;
+            } catch (err) {
+                errors.push(err instanceof Error ? err.message : 'upload failed');
             }
 
-            task.progress = 100;
-            task.status = 'done';
-        } catch (err) {
-            task.status = 'error';
-            task.error = err instanceof Error ? err.message : 'upload failed';
+            doneBytes += entry.file.size;
         }
+
+        task.progress = 100;
+        task.status = errors.length ? 'error' : 'done';
+        if (errors.length) task.error = entries.length === 1 ? errors[0] : `${errors.length} of ${entries.length} failed: ${errors[0]}`;
 
         task.shownAt = Date.now();
 

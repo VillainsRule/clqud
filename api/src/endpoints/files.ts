@@ -140,7 +140,7 @@ const files = new Elysia({ name: 'files' })
         const currentSize = fs.statSync(filePath).size;
         const newSize = Buffer.byteLength(body.contents, 'utf-8');
 
-        if (usedBytes - currentSize + newSize > maxBytes())
+        if (newSize > currentSize && usedBytes - currentSize + newSize > maxBytes())
             return status(413, { error: `file would exceed the ${maxSizeGB}GB limit` });
 
         fs.writeFileSync(filePath, body.contents);
@@ -166,6 +166,7 @@ const files = new Elysia({ name: 'files' })
         if (newPath.length > 5000) return status(400, { error: 'new file path is too long' });
 
         fs.renameSync(oldPath, newPath);
+        if (fs.existsSync(oldPath + '.auth')) fs.renameSync(oldPath + '.auth', newPath + '.auth');
 
         return {};
     }, { body: t.Object({ oldPath: t.String(), newPath: t.String() }), cookie: t.Object({ session: t.String() }) })
@@ -204,6 +205,8 @@ const files = new Elysia({ name: 'files' })
 
         if (fs.statSync(filePath).isDirectory()) fs.rmSync(filePath, { recursive: true });
         else fs.unlinkSync(filePath);
+
+        fs.rmSync(filePath + '.auth', { force: true });
 
         recalcUsage();
 

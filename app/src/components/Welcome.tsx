@@ -1,14 +1,9 @@
-import { useEffect } from 'react'
 import { observer } from 'mobx-react-lite'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
 const Welcome = observer(function Welcome() {
-    useEffect(() => {
-        if (localStorage.getItem('dark')) document.body.classList.add('dark');
-    }, []);
-
     return (
         <div className='min-h-screen flex items-center justify-center'>
             <Card className='w-11/12 md:w-full max-w-md gap-3'>
