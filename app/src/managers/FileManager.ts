@@ -26,6 +26,7 @@ class FileManager {
     tree: TreeNode = { name: '/', fullPath: '/', type: 'folder', children: [] };
     fileHistory: string[] = [];
     size: string = '0 bytes';
+    usedBytes: number = 0;
 
     numFiles: number = 0;
     maxSizeGB: number = 1;
@@ -176,6 +177,8 @@ class FileManager {
 
         for (const entry of entries) {
             try {
+                if (this.usedBytes + entry.file.size > this.maxSizeGB * 1000 ** 3) throw new Error(`uploading ${entry.path} would exceed the ${this.maxSizeGB}GB limit`);
+
                 const uploadId = crypto.randomUUID();
                 const totalChunks = Math.max(1, Math.ceil(entry.file.size / CHUNK_SIZE));
                 let fileLoaded = 0;
@@ -187,6 +190,8 @@ class FileManager {
                     });
                     fileLoaded += chunk.size;
                 }
+
+                this.usedBytes += entry.file.size;
             } catch (err) {
                 errors.push(err instanceof Error ? err.message : 'upload failed');
             }
@@ -217,6 +222,7 @@ class FileManager {
             this.tree = tree.data.node;
             this.numFiles = this.countFiles(this.tree);
             this.size = getFileSize(tree.data.size);
+            this.usedBytes = tree.data.size;
             this.maxSizeGB = tree.data.maxSize;
         } else await this.checkSession();
     }
