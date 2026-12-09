@@ -3,61 +3,78 @@ import path from 'node:path';
 
 import { Elysia, status, t } from 'elysia';
 
-import configDB from '../db/impl/ConfigDB';
-import sessionDB from '../db/impl/SessionDB';
+import sessionStore from '../stores/sessionStore';
 
 import { FolderNode, TreeNode } from '../../../shared/types';
-import { getNameExt } from '../../../shared/pathUtil';
+import { getNameExt, isReservedName, isValidName } from '../../../shared/pathUtil';
+
+const GB = 1000 ** 3;
+const UPLOAD_TTL_MS = 60 * 60 * 1000;
 
 const fileDir = path.join(import.meta.dirname, '..', '..', 'files');
+const tmpDir = path.join(fileDir, '.tmp-uploads');
+const maxSizePath = path.join(fileDir, '.maxsize');
 
-const scanTree = (): Set<string> => {
-    if (typeof Bun !== 'undefined') {
-        const result = new Bun.Glob('**/*').scanSync({ cwd: fileDir, followSymlinks: false, dot: true });
-        return new Set(result);
-    } else {
-        const results: string[] = [];
-        const walk = (dir: string) => {
-            const entries = fs.readdirSync(dir, { withFileTypes: true });
-            for (const entry of entries) {
-                const full = path.join(dir, entry.name);
-                const rel = full.slice(fileDir.length + 1);
-                if (entry.isSymbolicLink()) continue;
-                results.push(rel);
-                if (entry.isDirectory()) walk(full);
-            }
-        };
-        walk(fileDir);
-        return new Set(results);
+if (!fs.existsSync(fileDir)) fs.mkdirSync(fileDir, { recursive: true });
+fs.rmSync(tmpDir, { recursive: true, force: true });
+
+const isTmpPath = (absPath: string) => (absPath.toLowerCase() + path.sep).startsWith(tmpDir.toLowerCase() + path.sep);
+
+export const isReservedPath = (absPath: string) => isTmpPath(absPath) || path.relative(fileDir, absPath).split(path.sep).some(isReservedName);
+
+const scanFiles = () => fs.readdirSync(fileDir, { withFileTypes: true, recursive: true })
+    .filter(e => e.isFile())
+    .map(e => path.join(e.parentPath, e.name));
+
+const sumSize = (paths: string[]) => paths.reduce((sum, p) => sum + fs.statSync(p).size, 0);
+
+const countsTowardUsage = (absPath: string) => isTmpPath(absPath) || !isReservedPath(absPath);
+
+const recalcUsage = () => usedBytes = sumSize(scanFiles().filter(countsTowardUsage));
+
+let maxSizeGB = 1;
+
+if (fs.existsSync(maxSizePath)) {
+    const maxSizeStr = fs.readFileSync(maxSizePath, 'utf-8').trim();
+    const maxSizeNum = Number(maxSizeStr);
+    if (Number.isFinite(maxSizeNum) && maxSizeNum > 0) maxSizeGB = maxSizeNum;
+    else console.warn(`invalid value in .maxsize file: ${maxSizeStr}. using default of 1GB.`);
+}
+
+const maxBytes = () => maxSizeGB * GB;
+
+let usedBytes = 0;
+recalcUsage();
+
+console.log(`${(usedBytes / GB).toFixed(2)}GB used of ${maxSizeGB}GB max`);
+
+setInterval(() => {
+    if (!fs.existsSync(tmpDir)) return;
+
+    for (const name of fs.readdirSync(tmpDir)) {
+        const tmpFile = path.join(tmpDir, name);
+        if (Date.now() - fs.statSync(tmpFile).mtimeMs > UPLOAD_TTL_MS) fs.unlinkSync(tmpFile);
     }
-}
 
-const validatePath = (input: string, nodeType: 'folder' | 'file') => {
-    const ne = getNameExt(input);
-
-    if (!input.trim()) return false;
-    else if (input.includes(' ')) return false;
-    else if (ne.startsWith('.') || input.startsWith('.')) return false;
-    else if (input.endsWith('.auth') || input.endsWith('.')) return false;
-    else if (nodeType === 'folder' && input.includes('.')) return false;
-    else if (nodeType === 'file' && input.includes('..')) return false;
-    else return true;
-}
+    recalcUsage();
+}, 5 * 60 * 1000);
 
 const files = new Elysia({ name: 'files' })
     .get('/api/file/tree', async ({ cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
-        const files = scanTree();
+        const allFiles = scanFiles();
+        const fileSet = new Set(allFiles);
+
         const fileTree: TreeNode = { name: '/', type: 'folder', fullPath: '', children: [] };
 
         let size = 0;
 
-        files.forEach(e => {
-            if (e.endsWith('.auth') || e.endsWith('/')) return;
-            if (e === '.tmp-uploads' || e.startsWith('.tmp-uploads/')) return;
+        allFiles.forEach(abs => {
+            const isFolderMarker = path.basename(abs) === '.DS_Store';
+            if (isTmpPath(abs) || (isReservedPath(abs) && !isFolderMarker)) return;
 
+            const e = path.relative(fileDir, abs).split(path.sep).join('/');
             const parts = e.split('/');
 
             let treeSegment: FolderNode = fileTree;
@@ -72,25 +89,25 @@ const files = new Elysia({ name: 'files' })
                 treeSegment = seg;
             }
 
-            if (e.endsWith('.DS_Store')) return;
+            if (isFolderMarker) return;
 
             const fullPath = treeSegment.fullPath + '/' + parts[0];
-            treeSegment.children.push({ type: 'file', name: parts[0], fullPath, locked: files.has((fullPath + '.auth').slice(1)) });
+            treeSegment.children.push({ type: 'file', name: parts[0], fullPath, locked: fileSet.has(abs + '.auth') });
 
-            const sizeData = fs.statSync(path.join(fileDir, e));
-            size += sizeData.size;
+            size += fs.statSync(abs).size;
         });
 
-        return { node: fileTree, size };
+        usedBytes = size + sumSize(allFiles.filter(isTmpPath));
+
+        return { node: fileTree, size, maxSize: maxSizeGB };
     }, { cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/pull/url', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, 'invalid file path');
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, 'invalid file path');
+        if (isReservedPath(filePath)) return status(400, 'invalid file path');
         if (!fs.existsSync(filePath)) return status(400, 'file does not exist');
 
         const passwordPath = filePath + '.auth';
@@ -101,12 +118,11 @@ const files = new Elysia({ name: 'files' })
     }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/pull/contents', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, 'invalid file path');
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, 'invalid file path');
+        if (isReservedPath(filePath)) return status(400, 'invalid file path');
         if (!fs.existsSync(filePath)) return status(400, 'file does not exist');
 
         const fileContents = fs.readFileSync(filePath, 'utf-8');
@@ -114,38 +130,40 @@ const files = new Elysia({ name: 'files' })
     }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/edit', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
         if (!fs.existsSync(filePath)) return status(400, { error: 'file does not exist' });
 
-        if (Buffer.byteLength(body.contents, 'utf-8') > configDB.db.maxSizeMB * 1024 * 1024)
-            return status(400, { error: 'file size exceeds 100mb limit' });
+        const currentSize = fs.statSync(filePath).size;
+        const newSize = Buffer.byteLength(body.contents, 'utf-8');
+
+        if (usedBytes - currentSize + newSize > maxBytes())
+            return status(413, { error: `file would exceed the ${maxSizeGB}GB limit` });
 
         fs.writeFileSync(filePath, body.contents);
+        usedBytes += newSize - currentSize;
 
         return {};
     }, { body: t.Object({ path: t.String(), contents: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/rename', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const oldPath = path.join(fileDir, body.oldPath);
         const newPath = path.join(fileDir, body.newPath);
 
         if (!oldPath.startsWith(fileDir + path.sep) || !newPath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (oldPath.endsWith('.auth') || newPath.endsWith('.auth')) return status(400, { error: 'invalid file path' });
-        if (oldPath.includes('.DS_Store') || newPath.includes('DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(oldPath) || isReservedPath(newPath)) return status(400, { error: 'invalid file path' });
 
         const ne = getNameExt(newPath);
-        if (!validatePath(ne, body.newPath.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+        if (!isValidName(ne, body.newPath.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
 
         if (!fs.existsSync(oldPath)) return status(400, { error: 'file does not exist' });
         if (fs.existsSync(newPath)) return status(400, { error: 'new file already exists' });
+        if (newPath.length > 5000) return status(400, { error: 'new file path is too long' });
 
         fs.renameSync(oldPath, newPath);
 
@@ -153,14 +171,13 @@ const files = new Elysia({ name: 'files' })
     }, { body: t.Object({ oldPath: t.String(), newPath: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/create', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
 
-        if (!validatePath(getNameExt(filePath), body.type)) return status(400, { error: 'invalid file path' });
+        if (!isValidName(getNameExt(filePath), body.type)) return status(400, { error: 'invalid file path' });
         if (fs.existsSync(filePath)) return status(400, { error: 'file already exists' });
 
         if (body.type === 'folder') {
@@ -175,33 +192,33 @@ const files = new Elysia({ name: 'files' })
     }, { body: t.Object({ path: t.String(), type: t.Union([t.Literal('file'), t.Literal('folder')]) }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/delete', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
         if (!fs.existsSync(filePath)) return status(400, { error: 'file does not exist' });
 
         const ne = getNameExt(filePath);
-        if (!validatePath(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+        if (!isValidName(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
 
         if (fs.statSync(filePath).isDirectory()) fs.rmSync(filePath, { recursive: true });
         else fs.unlinkSync(filePath);
+
+        recalcUsage();
 
         return {};
     }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/size', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
 
         const ne = getNameExt(filePath);
-        if (!validatePath(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+        if (!isValidName(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
 
         if (!fs.existsSync(filePath)) return status(400, { error: 'file does not exist' });
 
@@ -210,8 +227,7 @@ const files = new Elysia({ name: 'files' })
     }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/upload/chunk', async ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const { uploadId, path: relPath, chunkIndex, totalChunks, chunk } = body;
 
@@ -219,27 +235,31 @@ const files = new Elysia({ name: 'files' })
 
         const filePath = path.join(fileDir, relPath);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
 
         const ne = getNameExt(filePath);
-        if (!validatePath(ne, relPath.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+        if (!isValidName(ne, relPath.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
 
         if (chunkIndex === 0 && fs.existsSync(filePath) && fs.statSync(filePath).isFile())
             return status(400, { error: `file ${relPath} already exists` });
 
-        const tmpDir = path.join(fileDir, '.tmp-uploads');
         if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
 
         const tmpFile = path.join(tmpDir, `${uploadId}.tmp`);
         const chunkData = Buffer.from(await chunk.arrayBuffer());
 
-        const currentSize = fs.existsSync(tmpFile) ? fs.statSync(tmpFile).size : 0;
-        if (currentSize + chunkData.byteLength > configDB.db.maxSizeMB * 1024 * 1024) {
-            if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-            return status(400, { error: `file ${relPath} size exceeds ${configDB.db.maxSizeMB}mb limit` });
+        if (chunkIndex > 0 && !fs.existsSync(tmpFile)) return status(400, { error: `upload of ${relPath} expired, try again` });
+
+        if (usedBytes + chunkData.byteLength > maxBytes()) {
+            if (fs.existsSync(tmpFile)) {
+                usedBytes -= fs.statSync(tmpFile).size;
+                fs.unlinkSync(tmpFile);
+            }
+            return status(413, { error: `uploading ${relPath} would exceed the ${maxSizeGB}GB limit` });
         }
 
         fs.appendFileSync(tmpFile, chunkData);
+        usedBytes += chunkData.byteLength;
 
         if (chunkIndex === totalChunks - 1) {
             const dirPath = path.dirname(filePath);
@@ -261,18 +281,17 @@ const files = new Elysia({ name: 'files' })
     })
 
     .post('/api/file/password/set', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         if (body.password.length > 64) return status(413, { error: 'password is too long' });
         if (body.password.length < 2) return status(403, { error: 'password is too short' });
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
 
         const ne = getNameExt(filePath);
-        if (!validatePath(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+        if (!isValidName(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
 
         if (!fs.existsSync(filePath)) return status(400, { error: 'file does not exist' });
 
@@ -283,15 +302,14 @@ const files = new Elysia({ name: 'files' })
     }, { body: t.Object({ path: t.String(), password: t.String() }), cookie: t.Object({ session: t.String() }) })
 
     .post('/api/file/password/remove', ({ body, cookie: { session } }) => {
-        if (configDB.db.locked) return status(423, { error: 'instance is locked' });
-        if (!sessionDB.has(session.value)) return status(401);
+        if (!sessionStore.has(session.value)) return status(401);
 
         const filePath = path.join(fileDir, body.path);
         if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
-        if (filePath.endsWith('.auth') || filePath.includes('.DS_Store')) return status(400, { error: 'invalid file path' });
+        if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
 
         const ne = getNameExt(filePath);
-        if (!validatePath(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+        if (!isValidName(ne, body.path.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
 
         if (!fs.existsSync(filePath)) return status(400, { error: 'file does not exist' });
 
@@ -299,6 +317,17 @@ const files = new Elysia({ name: 'files' })
         if (fs.existsSync(passwordPath)) fs.unlinkSync(passwordPath);
 
         return {};
-    }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) });
+    }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) })
+
+    .post('/api/file/setMaxSize', async ({ body, cookie: { session } }) => {
+        if (!sessionStore.has(session.value)) return status(401, { error: 'not logged in' });
+
+        if (!Number.isFinite(body.maxSizeGB)) return status(400, { error: 'invalid max size' });
+
+        fs.writeFileSync(maxSizePath, String(body.maxSizeGB));
+        maxSizeGB = body.maxSizeGB;
+
+        return {};
+    }, { body: t.Object({ maxSizeGB: t.Number({ minimum: 1, maximum: 1_000_000 }) }), cookie: t.Object({ session: t.String() }) })
 
 export default files;

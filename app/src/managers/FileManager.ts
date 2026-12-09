@@ -2,7 +2,7 @@ import { makeAutoObservable } from 'mobx';
 
 import { getFileSize } from '@/lib/utils';
 
-import api from '@/lib/eden';
+import api, { errorFrom } from '@/lib/eden';
 
 import type { TreeNode } from '@/types';
 
@@ -26,7 +26,7 @@ class FileManager {
     size: string = '0 bytes';
 
     numFiles: number = 0;
-    maxSizeMB: number = 100;
+    maxSizeGB: number = 1;
 
     currentFilePath: string = '';
 
@@ -49,6 +49,12 @@ class FileManager {
     constructor() {
         makeAutoObservable(this);
         setInterval(() => this.sweepUploads(), 500);
+
+        if (window.USER) this.fetchTree();
+
+        this.syncFromHash();
+        window.addEventListener('hashchange', () => this.syncFromHash());
+        window.addEventListener('popstate', () => this.syncFromHash());
     }
 
     private sweepUploads() {
@@ -78,22 +84,24 @@ class FileManager {
         const newPath = targetFolderPath === '/' ? `/${fileName}` : `${targetFolderPath}/${fileName}`;
         if (newPath === draggedPath) return;
 
-        await api.file.rename.post({ oldPath: draggedPath, newPath });
+        const res = await api.file.rename.post({ oldPath: draggedPath, newPath });
+        if (res.error) return alert('error moving file: ' + errorFrom(res));
         await this.fetchTree();
 
         this.fileHistory = this.fileHistory.map(e => e === draggedPath ? newPath : e);
-        if (this.currentFilePath === draggedPath) this.currentFilePath = newPath;
+        if (this.currentFilePath === draggedPath) this.select(newPath, true);
     }
 
     async renameFile(oldPath: string, newName: string) {
         const lastSlash = oldPath.lastIndexOf('/');
         const newPath = lastSlash >= 0 ? oldPath.slice(0, lastSlash + 1) + newName : newName;
 
-        await api.file.rename.post({ oldPath, newPath });
+        const res = await api.file.rename.post({ oldPath, newPath });
+        if (res.error) return alert('error renaming file: ' + errorFrom(res));
         await this.fetchTree();
 
         this.fileHistory = this.fileHistory.map(e => e === oldPath ? newPath : e);
-        if (this.currentFilePath === oldPath) this.currentFilePath = newPath;
+        if (this.currentFilePath === oldPath) this.select(newPath, true);
     }
 
     private sendChunk(uploadId: string, path: string, chunkIndex: number, totalChunks: number, chunk: Blob, onProgress: (loaded: number) => void): Promise<void> {
@@ -190,13 +198,19 @@ class FileManager {
         await this.fetchTree();
     }
 
+    async checkSession() {
+        const res = await api.auth.status.get();
+        if (res.data && !res.data.loggedIn) location.reload();
+    }
+
     async fetchTree() {
         const tree = await api.file.tree.get();
         if (tree.data) {
             this.tree = tree.data.node;
             this.numFiles = this.countFiles(this.tree);
             this.size = getFileSize(tree.data.size);
-        }
+            this.maxSizeGB = tree.data.maxSize;
+        } else await this.checkSession();
     }
 
     countFiles(node: TreeNode): number {
@@ -205,14 +219,27 @@ class FileManager {
         return node.children.reduce((sum, child) => sum + this.countFiles(child), 0);
     }
 
-    select(file: string) {
-        if (file === '') {
-            this.currentFilePath = '';
-            return;
-        }
+    select(file: string, replace = false) {
+        const hash = file.replace(/^\//, '').split('/').map(encodeURIComponent).join('/');
 
+        if (location.hash.slice(1) !== hash) history[replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + (hash ? `#${hash}` : ''));
+
+        this.setCurrent(file);
+    }
+
+    syncFromHash() {
+        let hashPath = '';
+        try {
+            hashPath = decodeURIComponent(location.hash.slice(1));
+        } catch { }
+
+        const file = hashPath ? (hashPath.startsWith('/') ? hashPath : `/${hashPath}`) : '';
+        if (file !== this.currentFilePath) this.setCurrent(file);
+    }
+
+    private setCurrent(file: string) {
         this.currentFilePath = file;
-        this.fileHistory.push(file);
+        if (file) this.fileHistory.push(file);
     }
 }
 

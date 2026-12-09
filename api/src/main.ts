@@ -5,9 +5,10 @@ import path from 'node:path';
 
 import mime from 'mime/lite';
 
-import admin from './endpoints/admin';
 import auth from './endpoints/auth';
-import files from './endpoints/files';
+import files, { isReservedPath } from './endpoints/files';
+
+import sessionStore from './stores/sessionStore';
 
 import { getExt, getNameExt } from '../../shared/pathUtil';
 
@@ -15,6 +16,12 @@ const serve = new Elysia({ name: 'serve' });
 
 const distDir = path.resolve(import.meta.dirname, '../../app/dist');
 const cachedIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+
+const USER_PLACEHOLDER = 'window.USER = null;';
+
+const renderIndex = (username?: string) => username
+    ? cachedIndex.replace(USER_PLACEHOLDER, `window.USER = ${JSON.stringify({ username }).replace(/</g, '\\u003c')};`)
+    : cachedIndex;
 
 const assetDir = path.join(distDir, 'a');
 const assets = fs.readdirSync(assetDir);
@@ -47,13 +54,17 @@ scanForSymlinks(fileDir);
 const serveAsTxt = ['diff'];
 
 const app = new Elysia()
-    .get('/', () => new Response(cachedIndex, { headers: { 'Content-Type': 'text/html' } }))
-    .get('/&', () => new Response(cachedIndex, { headers: { 'Content-Type': 'text/html' } }))
-    .get('/&/*', () => new Response(cachedIndex, { headers: { 'Content-Type': 'text/html' } }))
+    .get('/', ({ cookie: { session } }) => {
+        const username = session.value ? sessionStore.getUser(session.value) : undefined;
+        return new Response(renderIndex(username), { headers: { 'Content-Type': 'text/html' } });
+    }, { cookie: t.Object({ session: t.Optional(t.String()) }) })
+    .get('/&', () => new Response(null, { status: 301, headers: { Location: '/' } }))
+    .get('/&/file', () => new Response(null, { status: 301, headers: { Location: '/' } }))
+    .get('/&/config', () => new Response(null, { status: 301, headers: { Location: '/' } }))
     .all('/*', ({ path: p, cookie: { cp }, query: { d, x }, headers: { accept, range: rangeHeader } }) => {
         const requestedPath = path.join(fileDir, decodeURIComponent(p));
         if (!requestedPath.startsWith(fileDir + path.sep)) return new Response(null, { status: 404 });
-        if (requestedPath.endsWith('.auth') || requestedPath.endsWith('.DS_Store')) return new Response(null, { status: 404 });
+        if (isReservedPath(requestedPath)) return new Response(null, { status: 404 });
 
         if (fs.existsSync(requestedPath) && fs.statSync(requestedPath).isFile()) {
             const authPath = requestedPath + '.auth';
@@ -121,7 +132,6 @@ const app = new Elysia()
     })
     .get('/robots.txt', () => new Response('User-agent: *\nDisallow: /', { headers: { 'Content-Type': 'text/plain' } }))
     .use(serve)
-    .use(admin)
     .use(auth)
     .use(files)
     .listen(4456, () => console.log('in the clquds... http://localhost:4456'));

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { observer } from 'mobx-react-lite';
 
 import fileManager from '@/managers/FileManager';
@@ -13,25 +12,8 @@ import AssetViewer from './Asset';
 import CodeViewer from './Code';
 
 const FileSwitch = observer(function FileSwitch() {
-    const navigate = useNavigate();
-
     const [fileSpace, setFileSpace] = useState('');
     const [type, setType] = useState('');
-
-    useEffect(() => {
-        if (fileManager.currentFilePath) return;
-
-        const hashPath = decodeURIComponent(location.hash.slice(1));
-        if (hashPath) fileManager.select(hashPath.startsWith('/') ? hashPath : `/${hashPath}`);
-        else navigate('/&');
-    }, [fileManager.currentFilePath]);
-
-    useEffect(() => {
-        if (!fileManager.currentFilePath) return;
-
-        const newHash = `#${fileManager.currentFilePath.replace(/^\//, '')}`;
-        if (location.hash !== newHash) history.replaceState(null, '', location.pathname + newHash);
-    }, [fileManager.currentFilePath]);
 
     useEffect(() => {
         if (!fileManager.currentFilePath) return;

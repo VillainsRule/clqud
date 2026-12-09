@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { observer } from 'mobx-react-lite';
 
 import ChevronRight from 'lucide-react/icons/chevron-right';
@@ -14,7 +13,7 @@ import { Input } from '@/components/ui/input';
 
 import fileManager from '@/managers/FileManager';
 
-import { getExt, getName } from '@/shared/pathUtil';
+import { getExt, getName, isValidName } from '@/shared/pathUtil';
 import { codeExtensions, getFileIcon, imageExtensions } from '@/lib/utils';
 
 import api, { errorFrom } from '@/lib/eden';
@@ -45,21 +44,7 @@ interface FileTreeItemProps {
     level: number
 }
 
-const validateName = (input: string, nodeType: 'folder' | 'file'): boolean => {
-    const parts = input.split('/');
-
-    if (!input.trim()) return false;
-    else if (input.includes(' ')) return false;
-    else if (parts[parts.length - 1].startsWith('.')) return false;
-    else if (input.endsWith('.auth') || input.endsWith('.')) return false;
-    else if (nodeType === 'folder' && input.includes('.')) return false;
-    else if (nodeType === 'file' && input.includes('..')) return false;
-    return true;
-}
-
 const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeItemProps) {
-    const navigate = useNavigate();
-
     const [isExpanded, setIsExpanded] = useState(level === 0);
     const [isRenaming, setIsRenaming] = useState(false);
     const [nameValid, setNameValid] = useState(true);
@@ -134,7 +119,11 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
         if (creatingSubmittedRef.current) return;
         creatingSubmittedRef.current = true;
 
-        if (!createdName.trim()) return fileManager.setCreating(null);
+        if (!isValidName(createdName, fileManager.creatingType || 'file')) {
+            setCreatedName('');
+            setNameValid(true);
+            return fileManager.setCreating(null);
+        }
 
         const fullPath = node.fullPath === '/'
             ? `/${createdName}`
@@ -144,7 +133,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
         api.file.create.post({ path: fullPath, type: createdType || 'file' }).then(() => {
             fileManager.fetchTree();
             fileManager.setCreating(null);
-            if (createdType === 'file') { fileManager.select(fullPath); navigate('/&/file'); }
+            if (createdType === 'file') fileManager.select(fullPath);
         }).catch(() => alert(`failed to create ${createdType === 'folder' ? 'folder' : 'file'}`));
 
         setCreatedName('');
@@ -155,18 +144,16 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
         if (renameSubmittedRef.current) return;
         renameSubmittedRef.current = true;
 
-        if (!renamedName.trim()) {
-            setIsRenaming(false);
-            return;
-        }
-
         setIsRenaming(false);
-        fileManager.renameFile(node.fullPath, renamedName.trim());
+
+        const trimmed = renamedName.trim();
+        if (trimmed !== node.name && isValidName(trimmed, node.type)) fileManager.renameFile(node.fullPath, trimmed);
     };
 
     const startRenaming = () => {
         renameSubmittedRef.current = false;
         setRenamedName(node.name);
+        setNameValid(true);
         setIsRenaming(true);
 
         setTimeout(() => {
@@ -189,7 +176,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                 value={renamedName}
                 onChange={(e) => {
                     setRenamedName(e.target.value);
-                    setNameValid(validateName(e.target.value, node.type));
+                    setNameValid(isValidName(e.target.value, node.type));
                 }}
                 onKeyUp={(e) => {
                     if (e.key === 'Enter' && nameValid) handleRename();
@@ -214,7 +201,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                 <ContextMenuTrigger>
                     <button
                         draggable={level > 0}
-                        onClick={() => node.type === 'folder' ? setIsExpanded(!isExpanded) : (fileManager.select(node.fullPath), navigate('/&/file'), fileManager.sidebarOpen = false)}
+                        onClick={() => node.type === 'folder' ? setIsExpanded(!isExpanded) : (fileManager.select(node.fullPath), fileManager.sidebarOpen = false)}
                         onDragStart={level > 0 ? handleDragStart : undefined}
                         onDragEnd={level > 0 ? () => (fileManager.internalDragPath = null, setDragHover(null)) : undefined}
                         className='flex w-full items-center py-1.5 px-3 text-md hover:bg-accent hover:text-accent-foreground rounded-md transition-colors text-left justify-between'
@@ -269,7 +256,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                             api.file.delete.post({ path: node.fullPath }).then(() => {
                                 fileManager.fetchTree();
                                 fileManager.fileHistory = fileManager.fileHistory.filter(e => !e.startsWith(node.fullPath + '/') && e !== node.fullPath);
-                                if (fileManager.currentFilePath === node.fullPath || fileManager.currentFilePath.startsWith(node.fullPath + '/')) { fileManager.select(''); navigate('/&'); }
+                                if (fileManager.currentFilePath === node.fullPath || fileManager.currentFilePath.startsWith(node.fullPath + '/')) fileManager.select('', true);
                             })
                         });
                     }}>Delete</ContextMenuItem>
@@ -320,7 +307,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                             api.file.delete.post({ path: node.fullPath }).then(() => {
                                 fileManager.fetchTree();
                                 fileManager.fileHistory = fileManager.fileHistory.filter(e => e !== node.fullPath);
-                                if (fileManager.currentFilePath === node.fullPath) { fileManager.select(''); navigate('/&'); }
+                                if (fileManager.currentFilePath === node.fullPath) fileManager.select('', true);
                             })
                         });
                     }}>Delete</ContextMenuItem>
@@ -340,7 +327,7 @@ const FileTreeItem = observer(function FileTreeItem({ node, level }: FileTreeIte
                             value={createdName}
                             onChange={(e) => {
                                 setCreatedName(e.target.value);
-                                setNameValid(validateName(e.target.value, fileManager.creatingType!));
+                                setNameValid(isValidName(e.target.value, fileManager.creatingType!));
                             }}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter' && nameValid) handleCreateFile();
@@ -384,8 +371,6 @@ const AUTOSCROLL_EDGE = 56;
 const AUTOSCROLL_MAX_SPEED = 18;
 
 const SideBar = observer(function SideBar() {
-    const navigate = useNavigate();
-
     const scrollRef = useRef<HTMLDivElement>(null);
     const scrollSpeedRef = useRef(0);
     const scrollFrameRef = useRef<number | null>(null);
@@ -434,7 +419,7 @@ const SideBar = observer(function SideBar() {
 
     return (
         <div className='h-full w-full flex flex-col pl-3.25 pr-6 py-6'>
-            <div className='flex justify-center cursor-pointer items-center w-full mb-4 select-none' onClick={() => (navigate('/'), fileManager.sidebarOpen = false)}>
+            <div className='flex justify-center cursor-pointer items-center w-full mb-4 select-none' onClick={() => (fileManager.select(''), fileManager.sidebarOpen = false)}>
                 <h1 className='text-4xl font-extrabold tracking-tight text-primary drop-shadow-sm'>clqud</h1>
             </div>
 

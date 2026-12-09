@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { observer } from 'mobx-react-lite';
 
 import { Editor } from '@monaco-editor/react';
@@ -9,8 +8,6 @@ import fileManager from '@/managers/FileManager';
 import api from '@/lib/eden';
 
 const CodeViewer = observer(function CodeViewer() {
-    const navigate = useNavigate();
-
     const [content, setContent] = useState('');
 
     useEffect(() => {
@@ -25,10 +22,7 @@ const CodeViewer = observer(function CodeViewer() {
             if (fileManager.currentFilePath !== requestedPath) return;
 
             if (res.status < 300) setContent(await res.text());
-            else {
-                fileManager.select('');
-                navigate('/&');
-            }
+            else fileManager.select('', true);
         });
     }, [fileManager.currentFilePath]);
 

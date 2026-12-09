@@ -8,3 +8,9 @@ declare module 'lucide-react/icons/*' {
 
     export default LucideIcon;
 }
+
+interface Window {
+    USER?: {
+        username: string;
+    }
+}

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { observer } from 'mobx-react-lite'
 
 import { Editor } from '@monaco-editor/react'
@@ -13,7 +12,6 @@ import { Checkbox } from './components/ui/checkbox'
 import { Label } from './components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog'
 
-import authManager from './managers/AuthManager'
 import fileManager from './managers/FileManager'
 
 import Unlock from './components/Unlock'
@@ -23,8 +21,6 @@ import Dashboard from './components/Dashboard'
 import SideBar from './components/navi/SideBar'
 import TopBar, { Breadcrumb } from './components/navi/TopBar'
 
-import Config from './components/Config'
-
 import FileSwitch from './components/file/Switch'
 import UploadQueue from './components/navi/UploadQueue'
 
@@ -32,27 +28,31 @@ import { ShaddProvider } from './lib/shadd'
 
 import './index.css'
 
-const Container = observer(function Container({ element: Element, isAsset }: { element: React.ComponentType<any>, isAsset?: boolean }) {
-    const location = useLocation();
+const Container = observer(function Container() {
     const dragCounterRef = useRef(0);
     const bodyDragCounterRef = useRef(0);
     const shortcutContinueRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
-        if (!location.pathname.includes('auth') && !authManager.loggedIn) window.location.href = '/&/auth';
-    }, [authManager.loggedIn]);
+        const check = () => fileManager.checkSession();
+        const interval = setInterval(check, 30_000);
+        window.addEventListener('focus', check);
+
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('focus', check);
+        };
+    }, []);
 
     useEffect(() => {
-        if (location.pathname !== '/&') return;
-
         const applyForWidth = () => {
-            if (window.innerWidth < 768) fileManager.sidebarOpen = true;
+            if (window.innerWidth < 768 && !fileManager.currentFilePath) fileManager.sidebarOpen = true;
         };
 
         applyForWidth();
         window.addEventListener('resize', applyForWidth);
         return () => window.removeEventListener('resize', applyForWidth);
-    }, [location.pathname]);
+    }, []);
 
     const [bodyDraggedOver, setBodyDraggedOver] = useState(false);
     const [hideShortcutHelp, setHideShortcutHelp] = useState(true);
@@ -122,7 +122,7 @@ const Container = observer(function Container({ element: Element, isAsset }: { e
                 </div>
 
                 <div
-                    className={`relative flex flex-col w-full flex-1 min-h-0 bg-card border rounded-2xl shadow-lg p-3 ${isAsset ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}
+                    className={`relative flex flex-col w-full flex-1 min-h-0 bg-card border rounded-2xl shadow-lg p-3 ${fileManager.currentFilePath ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}
                     onDragEnter={(e: React.DragEvent) => {
                         if (!e.dataTransfer.types.includes('Files')) return;
                         bodyDragCounterRef.current++;
@@ -138,10 +138,10 @@ const Container = observer(function Container({ element: Element, isAsset }: { e
                     }}
                     onDragOver={(e: React.DragEvent) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
                 >
-                    {isAsset && <Breadcrumb />}
+                    {fileManager.currentFilePath && <Breadcrumb />}
 
-                    <div className={`flex flex-col items-center w-full ${isAsset ? 'flex-1 min-h-0' : ''}`}>
-                        <Element />
+                    <div className={`flex flex-col items-center w-full ${fileManager.currentFilePath ? 'flex-1 min-h-0' : ''}`}>
+                        {fileManager.currentFilePath ? <FileSwitch /> : <Dashboard />}
                         {bodyDraggedOver && <div className='absolute inset-0 backdrop-blur-xs flex justify-center items-center rounded-2xl font-medium font-mono'>drop to upload...</div>}
                     </div>
                 </div>
@@ -202,30 +202,7 @@ const App = observer(function App() {
         return <Unlock />;
     }
 
-    authManager.checkAuth();
-
-    return authManager.hasInit ? (authManager.locked ? <div className='flex flex-col justify-center items-center text-center px-6 gap-2 h-screen w-screen'>
-        <h1 className='text-4xl font-extrabold tracking-tight text-primary drop-shadow-sm'>clqud</h1>
-        <h2>is locked. you can unlock it by confirming through voauth:</h2>
-
-        <Button className='mt-1' onClick={() => location.href = authManager.redirect.replace('ACTION', 'unlock')}>confirm with voauth</Button>
-    </div> : <BrowserRouter>
-        <Routes>
-            <Route path='/' element={<Welcome />} />
-
-            <Route path='/&' element={<Container element={Dashboard} />} />
-            <Route path='/&/file' element={<Container element={FileSwitch} isAsset />} />
-            <Route path='/&/config' element={<Container element={Config} />} />
-
-            <Route path='*' element={<div className='flex flex-col justify-center items-center gap-2 h-screen w-screen'>
-                <h1 className='text-4xl font-extrabold tracking-tight text-primary drop-shadow-sm'>clqud</h1>
-                <h2>404 not found</h2>
-            </div>} />
-        </Routes>
-    </BrowserRouter>) : <div className='flex flex-col justify-center items-center text-center px-6 gap-2 h-screen w-screen'>
-        <h1 className='text-4xl font-extrabold tracking-tight text-primary drop-shadow-sm'>clqud</h1>
-        <h2>is loading...</h2>
-    </div>
+    return window.USER ? <Container /> : <Welcome />;
 });
 
 createRoot(document.getElementById('root')!).render(<><App /><ShaddProvider /></>);

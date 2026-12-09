@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { observer } from 'mobx-react-lite';
 
 import { Input } from '@/components/ui/input';
@@ -10,19 +9,16 @@ import LogOut from 'lucide-react/icons/log-out';
 import Menu from 'lucide-react/icons/menu';
 import Pencil from 'lucide-react/icons/pencil';
 import Trash2 from 'lucide-react/icons/trash-2';
-import Wrench from 'lucide-react/icons/wrench';
 
 import fileManager from '@/managers/FileManager';
 
-import { getExt, getName } from '@/shared/pathUtil';
+import { getExt, getName, isValidName } from '@/shared/pathUtil';
 import { getFileIcon } from '@/lib/utils';
 
 import api from '@/lib/eden';
 import { shadd } from '@/lib/shadd';
 
 const TopBar = observer(function TopBar() {
-    const navigate = useNavigate();
-
     return (
         <div className='flex justify-between items-center gap-3'>
             <div className='flex items-center gap-3 min-w-0'>
@@ -31,14 +27,6 @@ const TopBar = observer(function TopBar() {
             </div>
 
             <div className='flex items-center gap-6 min-h-full shrink-0'>
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <Wrench className='w-6 h-6 cursor-pointer text-accent-foreground' onClick={() => navigate('/&/config')} />
-                    </TooltipTrigger>
-
-                    <TooltipContent>Instance Config</TooltipContent>
-                </Tooltip>
-
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <LogOut className='w-6 h-6 cursor-pointer text-destructive' onClick={() => api.auth.logout.post().then(() => location.reload())} />
@@ -54,8 +42,6 @@ const TopBar = observer(function TopBar() {
 const actionButtonClass = 'p-1.5 rounded-full text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors';
 
 export const Breadcrumb = observer(function Breadcrumb() {
-    const navigate = useNavigate();
-
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameValue, setRenameValue] = useState('');
     const renameInputRef = useRef<HTMLInputElement>(null);
@@ -84,7 +70,7 @@ export const Breadcrumb = observer(function Breadcrumb() {
 
         setIsRenaming(false);
         const trimmed = renameValue.trim();
-        if (trimmed && trimmed !== fileName) fileManager.renameFile(path, trimmed);
+        if (trimmed !== fileName && isValidName(trimmed, 'file')) fileManager.renameFile(path, trimmed);
     };
 
     const handleDelete = () => {
@@ -92,8 +78,7 @@ export const Breadcrumb = observer(function Breadcrumb() {
             api.file.delete.post({ path }).then(() => {
                 fileManager.fetchTree();
                 fileManager.fileHistory = fileManager.fileHistory.filter(e => e !== path);
-                fileManager.select('');
-                navigate('/&');
+                fileManager.select('', true);
             });
         });
     };
@@ -113,11 +98,11 @@ export const Breadcrumb = observer(function Breadcrumb() {
                                 value={renameValue}
                                 onChange={(e) => setRenameValue(e.target.value)}
                                 onKeyDown={(e) => {
-                                    if (e.key === 'Enter') submitRename();
+                                    if (e.key === 'Enter' && isValidName(renameValue.trim(), 'file')) submitRename();
                                     else if (e.key === 'Escape') setIsRenaming(false);
                                 }}
                                 onBlur={submitRename}
-                                className='h-6 text-sm border-0 rounded-none ring-0 focus-visible:ring-0 p-0 bg-transparent w-40 font-medium'
+                                className={`h-6 text-sm border-0 rounded-none ring-0 focus-visible:ring-0 p-0 bg-transparent w-40 font-medium ${!isValidName(renameValue.trim(), 'file') ? 'text-destructive' : ''}`}
                             />
                         ) : (
                             <span className={isFile ? 'font-medium text-foreground truncate cursor-pointer' : 'text-muted-foreground truncate'} onClick={() => {

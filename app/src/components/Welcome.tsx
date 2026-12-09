@@ -1,17 +1,11 @@
 import { useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { observer } from 'mobx-react-lite'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
-import authManager from '@/managers/AuthManager'
-
 const Welcome = observer(function Welcome() {
-    const navigate = useNavigate();
-
     useEffect(() => {
-        if (authManager.loggedIn) navigate('/&');
         if (localStorage.getItem('dark')) document.body.classList.add('dark');
     }, []);
 
@@ -27,7 +21,7 @@ const Welcome = observer(function Welcome() {
                 </CardHeader>
 
                 <CardContent className='space-y-4'>
-                    <Button variant='outline' size='sm' className='text-sm w-full cursor-pointer' onClick={() => location.href = authManager.redirect.replace('ACTION', 'login')}>sign in</Button>
+                    <Button variant='outline' size='sm' className='text-sm w-full cursor-pointer' onClick={() => location.href = '/api/auth'}>sign in</Button>
                 </CardContent>
             </Card>
         </div>

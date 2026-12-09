@@ -1,13 +1,3 @@
-export interface DBConfig {
-    locked: boolean;
-    maxSizeMB: number;
-}
-
-export interface DBSession {
-    id: string;
-    session: string;
-}
-
 export interface FolderNode {
     name: string;
     fullPath: string;
