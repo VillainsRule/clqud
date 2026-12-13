@@ -19,10 +19,10 @@ const auth = new Elysia({ name: 'auth' })
                 body: JSON.stringify({ appId: process.env.VOAUTH_CLIENT_ID, appSecret: process.env.VOAUTH_CLIENT_SECRET, code })
             });
 
-            const userRes = await userReq.json() as { error: string } | { user: { id: number, username: string } };
+            const userRes = await userReq.json() as { error: string } | { access: 'anyone' | 'list', user: { id: number, username: string } };
             if (!('user' in userRes)) return status(401, { error: userRes.error || 'invalid code' });
 
-            if (userRes.user.id.toString() !== process.env.VOAUTH_USER_ID) return status(401, { error: 'your voauth account is not authorized to access this instance' });
+            if (userRes.access !== 'list') return status(401, { error: 'the configured voauth app does not have a specific allowlist for users, meaning anyone can log in. as a precaution, logins are disabled until you add the allowlist. to do so, visit your voauth dashboard and go to applications -> your clqud app -> users -> only people i add' });
 
             const newSession = sessionStore.create(userRes.user.username);
 
