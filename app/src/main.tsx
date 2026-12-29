@@ -24,6 +24,8 @@ import TopBar, { Breadcrumb } from './components/navi/TopBar'
 import FileSwitch from './components/file/Switch'
 import UploadQueue from './components/navi/UploadQueue'
 
+import { TooltipProvider } from '@/components/ui/tooltip'
+
 import { ShaddProvider } from './lib/shadd'
 
 import './index.css'
@@ -205,4 +207,4 @@ const App = observer(function App() {
     return window.USER ? <Container /> : <Welcome />;
 });
 
-createRoot(document.getElementById('root')!).render(<><App /><ShaddProvider /></>);
+createRoot(document.getElementById('root')!).render(<TooltipProvider><App /><ShaddProvider /></TooltipProvider>);
