@@ -1,6 +1,3 @@
-import { clsx, type ClassValue } from 'clsx'
-import { twMerge } from 'tailwind-merge'
-
 import File from 'lucide-react/icons/file';
 import FileBraces from 'lucide-react/icons/file-braces';
 import FileCode from 'lucide-react/icons/file-code';
@@ -8,10 +5,6 @@ import FileDiff from 'lucide-react/icons/file-diff';
 import FileImage from 'lucide-react/icons/file-image';
 import FileMusic from 'lucide-react/icons/file-music';
 import FilePlay from 'lucide-react/icons/file-play';
-
-export function cn(...inputs: ClassValue[]) {
-    return twMerge(clsx(inputs))
-}
 
 export const getRelativeTime = (timestamp: number): string => {
     if (timestamp <= 0) return 'never';
