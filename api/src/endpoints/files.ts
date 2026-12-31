@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Elysia, status, t } from 'elysia';
 
 import sessionStore from '../stores/sessionStore';
+import { createVerifier } from '../stores/verify';
 
 import { FolderNode, TreeNode } from '../../../shared/types';
 import { getNameExt, isReservedName, isValidName } from '../../../shared/pathUtil';
@@ -18,9 +19,19 @@ const maxSizePath = path.join(fileDir, '.maxsize');
 if (!fs.existsSync(fileDir)) fs.mkdirSync(fileDir, { recursive: true });
 fs.rmSync(tmpDir, { recursive: true, force: true });
 
+const signingKey = process.env.VOAUTH_SIGNING_KEY;
+
+const verifyKey = createVerifier(signingKey ? { [Number(process.env.VOAUTH_SIGNING_VERSION || 1)]: signingKey } : {}, signingKey ? {
+    url: process.env.VOAUTH_HOST!,
+    id: process.env.VOAUTH_CLIENT_ID!,
+    secret: process.env.VOAUTH_CLIENT_SECRET!
+} : undefined);
+
 const isTmpPath = (absPath: string) => (absPath.toLowerCase() + path.sep).startsWith(tmpDir.toLowerCase() + path.sep);
 
-export const isReservedPath = (absPath: string) => isTmpPath(absPath) || path.relative(fileDir, absPath).split(path.sep).some(isReservedName);
+const isAssetPath = (absPath: string) => path.relative(fileDir, absPath).split(path.sep)[0].toLowerCase() === '__';
+
+export const isReservedPath = (absPath: string) => isTmpPath(absPath) || isAssetPath(absPath) || path.relative(fileDir, absPath).split(path.sep).some(isReservedName);
 
 const scanFiles = () => fs.readdirSync(fileDir, { withFileTypes: true, recursive: true })
     .filter(e => e.isFile())
@@ -229,8 +240,8 @@ const files = new Elysia({ name: 'files' })
         return { size };
     }, { body: t.Object({ path: t.String() }), cookie: t.Object({ session: t.String() }) })
 
-    .post('/api/file/upload/chunk', async ({ body, cookie: { session } }) => {
-        if (!sessionStore.has(session.value)) return status(401);
+    .post('/api/file/upload/chunk', async ({ body, cookie: { session }, headers: { authorization } }) => {
+        if (!sessionStore.has(session.value ?? '') && !(authorization?.startsWith('Bearer ') && verifyKey(authorization.slice(7)))) return status(401);
 
         const { uploadId, path: relPath, chunkIndex, totalChunks, chunk } = body;
 
@@ -280,7 +291,7 @@ const files = new Elysia({ name: 'files' })
             totalChunks: t.Numeric(),
             chunk: t.File()
         }),
-        cookie: t.Object({ session: t.String() })
+        cookie: t.Object({ session: t.Optional(t.String()) })
     })
 
     .post('/api/file/password/set', ({ body, cookie: { session } }) => {

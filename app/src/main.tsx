@@ -18,6 +18,7 @@ import Unlock from './components/Unlock'
 import Welcome from './components/Welcome'
 
 import Dashboard from './components/Dashboard'
+import Docs from './components/Docs'
 import SideBar from './components/navi/SideBar'
 import TopBar, { Breadcrumb } from './components/navi/TopBar'
 
@@ -48,7 +49,7 @@ const Container = observer(function Container() {
 
     useEffect(() => {
         const applyForWidth = () => {
-            if (window.innerWidth < 768 && !fileManager.currentFilePath) fileManager.sidebarOpen = true;
+            if (window.innerWidth < 768 && !fileManager.currentFilePath && !fileManager.docsOpen) fileManager.sidebarOpen = true;
         };
 
         applyForWidth();
@@ -143,7 +144,7 @@ const Container = observer(function Container() {
                     {fileManager.currentFilePath && <Breadcrumb />}
 
                     <div className={`flex flex-col items-center w-full ${fileManager.currentFilePath ? 'flex-1 min-h-0' : ''}`}>
-                        {fileManager.currentFilePath ? <FileSwitch /> : <Dashboard />}
+                        {fileManager.currentFilePath ? <FileSwitch /> : fileManager.docsOpen ? <Docs /> : <Dashboard />}
                         {bodyDraggedOver && <div className='absolute inset-0 backdrop-blur-xs flex justify-center items-center rounded-2xl font-medium font-mono'>drop to upload...</div>}
                     </div>
                 </div>

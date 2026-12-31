@@ -19,6 +19,7 @@ const MAX_CONCURRENT_UPLOADS = 3;
 const MAX_VISIBLE_UPLOADS = 3;
 const MIN_SHOWN_MS = 2000;
 const CHUNK_SIZE = 80 * 1024 * 1024;
+const DOCS_HASH = '#&docs';
 
 configure({ enforceActions: 'never' });
 
@@ -32,6 +33,7 @@ class FileManager {
     maxSizeGB: number = 1;
 
     currentFilePath: string = '';
+    docsOpen: boolean = false;
 
     dragHoverPath: string | null = null;
     isDraggingExternal: boolean = false;
@@ -241,7 +243,15 @@ class FileManager {
         this.setCurrent(file);
     }
 
+    openDocs() {
+        if (location.hash !== DOCS_HASH) history.pushState(null, '', location.pathname + location.search + DOCS_HASH);
+        this.syncFromHash();
+    }
+
     syncFromHash() {
+        this.docsOpen = location.hash === DOCS_HASH;
+        if (this.docsOpen) return this.currentFilePath = '';
+
         let hashPath = '';
         try {
             hashPath = decodeURIComponent(location.hash.slice(1));
@@ -253,6 +263,7 @@ class FileManager {
 
     private setCurrent(file: string) {
         this.currentFilePath = file;
+        this.docsOpen = false;
         if (file) this.fileHistory.push(file);
     }
 }

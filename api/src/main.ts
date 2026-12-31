@@ -20,13 +20,13 @@ const cachedIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
 const USER_PLACEHOLDER = 'window.USER = null;';
 
 const renderIndex = (username?: string) => username
-    ? cachedIndex.replace(USER_PLACEHOLDER, `window.USER = ${JSON.stringify({ username }).replace(/</g, '\\u003c')};`)
+    ? cachedIndex.replace(USER_PLACEHOLDER, `window.USER = ${JSON.stringify({ username, apiKeys: !!process.env.VOAUTH_SIGNING_KEY }).replace(/</g, '\\u003c')};`)
     : cachedIndex;
 
-const assetDir = path.join(distDir, 'a');
+const assetDir = path.join(distDir, '__');
 const assets = fs.readdirSync(assetDir);
 
-for (const a of assets) serve.get(`/a/${a}`, () => new Response(
+for (const a of assets) serve.get(`/__/${a}`, () => new Response(
     fs.createReadStream(path.join(assetDir, a)),
     { headers: { 'content-type': mime.getType(a) || 'application/octet-stream' } }
 ));

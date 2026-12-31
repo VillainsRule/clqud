@@ -12,5 +12,6 @@ declare module 'lucide-react/icons/*' {
 interface Window {
     USER?: {
         username: string;
+        apiKeys: boolean;
     }
 }

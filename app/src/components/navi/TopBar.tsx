@@ -4,6 +4,7 @@ import { observer } from 'mobx-react-lite';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
+import Code from 'lucide-react/icons/code';
 import Copy from 'lucide-react/icons/copy';
 import LogOut from 'lucide-react/icons/log-out';
 import Menu from 'lucide-react/icons/menu';
@@ -27,6 +28,14 @@ const TopBar = observer(function TopBar() {
             </div>
 
             <div className='flex items-center gap-6 min-h-full shrink-0'>
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <Code className='w-6 h-6 cursor-pointer text-accent-foreground' onClick={() => (fileManager.openDocs(), fileManager.sidebarOpen = false)} />
+                    </TooltipTrigger>
+
+                    <TooltipContent>API Docs</TooltipContent>
+                </Tooltip>
+
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <LogOut className='w-6 h-6 cursor-pointer text-destructive' onClick={() => api.auth.logout.post().then(() => location.reload())} />

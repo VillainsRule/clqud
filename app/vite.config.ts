@@ -30,9 +30,9 @@ export default defineConfig({
         target: 'esnext',
         rollupOptions: {
             output: {
-                chunkFileNames: 'a/[name].js',
-                entryFileNames: 'a/[name].js',
-                assetFileNames: 'a/[name][extname]'
+                chunkFileNames: '__/[name].js',
+                entryFileNames: '__/[name].js',
+                assetFileNames: '__/[name][extname]'
             }
         },
         emptyOutDir: true,
