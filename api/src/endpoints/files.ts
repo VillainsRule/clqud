@@ -14,6 +14,7 @@ const UPLOAD_TTL_MS = 60 * 60 * 1000;
 
 const fileDir = path.join(import.meta.dirname, '..', '..', 'files');
 const tmpDir = path.join(fileDir, '.tmp-uploads');
+const tempDir = path.join(fileDir, 'tmp');
 const maxSizePath = path.join(fileDir, '.maxsize');
 
 if (!fs.existsSync(fileDir)) fs.mkdirSync(fileDir, { recursive: true });
@@ -43,6 +44,25 @@ const countsTowardUsage = (absPath: string) => isTmpPath(absPath) || !isReserved
 
 const recalcUsage = () => usedBytes = sumSize(scanFiles().filter(countsTowardUsage));
 
+const uploadExpiry = new Map<string, number>();
+
+export const removeExpired = (absPath: string) => {
+    const expiresPath = absPath + '.expires';
+    if (!fs.existsSync(expiresPath) || Number(fs.readFileSync(expiresPath, 'utf-8')) > Date.now()) return;
+
+    for (const target of [absPath, absPath + '.auth', expiresPath]) fs.rmSync(target, { force: true });
+
+    let dir = path.dirname(absPath);
+    while (dir.startsWith(tempDir + path.sep) && !fs.readdirSync(dir).length) {
+        fs.rmdirSync(dir);
+        dir = path.dirname(dir);
+    }
+};
+
+const sweepExpired = () => scanFiles().filter(p => p.endsWith('.expires')).forEach(p => removeExpired(p.slice(0, -'.expires'.length)));
+
+sweepExpired();
+
 let maxSizeGB = 1;
 
 if (fs.existsSync(maxSizePath)) {
@@ -67,12 +87,21 @@ setInterval(() => {
         if (Date.now() - fs.statSync(tmpFile).mtimeMs > UPLOAD_TTL_MS) fs.unlinkSync(tmpFile);
     }
 
+    for (const uploadId of uploadExpiry.keys()) if (!fs.existsSync(path.join(tmpDir, `${uploadId}.tmp`))) uploadExpiry.delete(uploadId);
+
     recalcUsage();
 }, 5 * 60 * 1000);
+
+setInterval(() => {
+    sweepExpired();
+    recalcUsage();
+}, 60 * 1000);
 
 const files = new Elysia({ name: 'files' })
     .get('/api/file/tree', async ({ cookie: { session } }) => {
         if (!sessionStore.has(session.value)) return status(401);
+
+        sweepExpired();
 
         const allFiles = scanFiles();
         const fileSet = new Set(allFiles);
@@ -178,6 +207,7 @@ const files = new Elysia({ name: 'files' })
 
         fs.renameSync(oldPath, newPath);
         if (fs.existsSync(oldPath + '.auth')) fs.renameSync(oldPath + '.auth', newPath + '.auth');
+        if (fs.existsSync(oldPath + '.expires')) fs.renameSync(oldPath + '.expires', newPath + '.expires');
 
         return {};
     }, { body: t.Object({ oldPath: t.String(), newPath: t.String() }), cookie: t.Object({ session: t.String() }) })
@@ -218,6 +248,7 @@ const files = new Elysia({ name: 'files' })
         else fs.unlinkSync(filePath);
 
         fs.rmSync(filePath + '.auth', { force: true });
+        fs.rmSync(filePath + '.expires', { force: true });
 
         recalcUsage();
 
@@ -247,12 +278,17 @@ const files = new Elysia({ name: 'files' })
 
         if (!/^[a-zA-Z0-9-]+$/.test(uploadId)) return status(400, { error: 'invalid upload id' });
 
-        const filePath = path.join(fileDir, relPath);
-        if (!filePath.startsWith(fileDir + path.sep)) return status(400, { error: 'invalid file path' });
+        const expiryHours = chunkIndex === 0 ? body.expiryHours : uploadExpiry.get(uploadId);
+        const rootDir = expiryHours ? tempDir : fileDir;
+
+        const filePath = path.join(rootDir, relPath);
+        if (!filePath.startsWith(rootDir + path.sep)) return status(400, { error: 'invalid file path' });
         if (isReservedPath(filePath)) return status(400, { error: 'invalid file path' });
 
         const ne = getNameExt(filePath);
         if (!isValidName(ne, relPath.includes('.') ? 'file' : 'folder')) return status(400, { error: 'invalid file path' });
+
+        removeExpired(filePath);
 
         if (chunkIndex === 0 && fs.existsSync(filePath) && fs.statSync(filePath).isFile())
             return status(400, { error: `file ${relPath} already exists` });
@@ -275,13 +311,27 @@ const files = new Elysia({ name: 'files' })
         fs.appendFileSync(tmpFile, chunkData);
         usedBytes += chunkData.byteLength;
 
-        if (chunkIndex === totalChunks - 1) {
-            const dirPath = path.dirname(filePath);
-            if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
-            fs.renameSync(tmpFile, filePath);
+        if (chunkIndex === 0) {
+            if (expiryHours) uploadExpiry.set(uploadId, expiryHours);
+            else uploadExpiry.delete(uploadId);
         }
 
-        return {};
+        if (chunkIndex !== totalChunks - 1) return {};
+
+        const dirPath = path.dirname(filePath);
+        if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
+        fs.renameSync(tmpFile, filePath);
+        uploadExpiry.delete(uploadId);
+
+        if (!expiryHours) {
+            fs.rmSync(filePath + '.expires', { force: true });
+            return {};
+        }
+
+        const expiresAt = Date.now() + expiryHours * 60 * 60 * 1000;
+        fs.writeFileSync(filePath + '.expires', String(expiresAt));
+
+        return { path: '/' + path.relative(fileDir, filePath).split(path.sep).join('/'), expiresAt };
     }, {
         parse: 'formdata',
         body: t.Object({
@@ -289,7 +339,8 @@ const files = new Elysia({ name: 'files' })
             path: t.String(),
             chunkIndex: t.Numeric(),
             totalChunks: t.Numeric(),
-            chunk: t.File()
+            chunk: t.File(),
+            expiryHours: t.Optional(t.Numeric({ minimum: 1, maximum: 48, multipleOf: 1 }))
         }),
         cookie: t.Object({ session: t.Optional(t.String()) })
     })

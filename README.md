@@ -1,6 +1,6 @@
 <div align='center'>
     <h1>clqud</h1>
-    <h3>a simple file hosting solution meant for...yourself!</h3>
+    <h3>a minimal single-user file host</h3>
 </div>
 
 <br><br>

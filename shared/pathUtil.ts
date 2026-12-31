@@ -4,7 +4,7 @@ export const getNameExt = (fullPath: string) => fullPath.slice(fullPath.lastInde
 
 export const isReservedName = (name: string) => {
     const lower = name.toLowerCase();
-    return lower === '.ds_store' || lower === '.maxsize' || lower.endsWith('.auth');
+    return lower === '.ds_store' || lower === '.maxsize' || lower.endsWith('.auth') || lower.endsWith('.expires');
 };
 
 export const isValidName = (input: string, nodeType: 'folder' | 'file') => {

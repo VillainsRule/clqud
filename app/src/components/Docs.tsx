@@ -72,12 +72,27 @@ rm -rf "$dir"`}</pre>
         </section>
 
         <section>
+            <h2>4. temporary files</h2>
+            <p>add <code>expiryHours</code> to the first chunk to have clqud delete the file later. it takes a whole number from <code>1</code> to <code>48</code>.</p>
+            <p>temporary files always live under <code>/tmp</code>, so a <code>path</code> of <code>theweeknd.jpg</code> is uploaded to <code>/tmp/theweeknd.jpg</code>:</p>
+            <pre>{`curl --fail-with-body ${location.origin}/api/file/upload/chunk \\
+  -H "Authorization: Bearer $CLQUD_KEY" \\
+  -F uploadId=$(uuidgen) \\
+  -F path=theweeknd.jpg \\
+  -F chunkIndex=0 \\
+  -F totalChunks=1 \\
+  -F expiryHours=24 \\
+  -F chunk=@theweeknd.jpg`}</pre>
+            <p>the last chunk responds with the final <code>path</code> and <code>expiresAt</code> (unix time in milliseconds). the countdown starts once the upload finishes.</p>
+        </section>
+
+        <section>
             <h2>path rules</h2>
             <ul>
                 <li>existing files are NEVER overwritten</li>
                 <li>the file name cannot contain spaces, start with a dot or end with a dot</li>
                 <li><code>__</code> is reserved as a top-level folder. clqud needs somewhere to throw its own files!</li>
-                <li><code>.DS_Store</code>, <code>.maxsize</code> and names ending in <code>.auth</code> are reserved everywhere</li>
+                <li><code>.DS_Store</code>, <code>.maxsize</code> and names ending in <code>.auth</code> or <code>.expires</code> are reserved everywhere</li>
             </ul>
         </section>
 
@@ -88,6 +103,7 @@ rm -rf "$dir"`}</pre>
                 <li><code>400</code>: bad path or upload id, the file already exists, or the upload expired</li>
                 <li><code>401</code>: the key is missing, invalid, expired or deleted</li>
                 <li><code>413</code>: the upload would go over the instance size limit</li>
+                <li><code>422</code>: a field is missing or out of range, like an <code>expiryHours</code> of <code>49</code></li>
             </ul>
         </section>
     </div>

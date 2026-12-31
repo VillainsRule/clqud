@@ -6,7 +6,7 @@ import path from 'node:path';
 import mime from 'mime/lite';
 
 import auth from './endpoints/auth';
-import files, { isReservedPath } from './endpoints/files';
+import files, { isReservedPath, removeExpired } from './endpoints/files';
 
 import sessionStore from './stores/sessionStore';
 
@@ -65,6 +65,8 @@ const app = new Elysia()
         const requestedPath = path.join(fileDir, decodeURIComponent(p));
         if (!requestedPath.startsWith(fileDir + path.sep)) return new Response(null, { status: 404 });
         if (isReservedPath(requestedPath)) return new Response(null, { status: 404 });
+
+        removeExpired(requestedPath);
 
         if (fs.existsSync(requestedPath) && fs.statSync(requestedPath).isFile()) {
             const authPath = requestedPath + '.auth';
