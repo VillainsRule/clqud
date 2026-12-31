@@ -16,7 +16,7 @@ const Welcome = observer(function Welcome() {
                 </CardHeader>
 
                 <CardContent className='space-y-4'>
-                    <Button variant='outline' size='sm' className='text-sm w-full cursor-pointer' onClick={() => location.href = '/api/auth'}>sign in</Button>
+                    <Button autoFocus variant='outline'size='sm' className='text-sm w-full cursor-pointer' onClick={() => location.href = '/api/auth'}>sign in</Button>
                 </CardContent>
             </Card>
         </div>
