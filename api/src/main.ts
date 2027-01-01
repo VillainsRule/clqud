@@ -10,7 +10,7 @@ import files, { isReservedPath, removeExpired } from './endpoints/files';
 
 import sessionStore from './stores/sessionStore';
 
-import { getExt, getNameExt } from '../../shared/pathUtil';
+import { getNameExt } from '../../shared/pathUtil';
 
 const serve = new Elysia({ name: 'serve' });
 
@@ -51,7 +51,21 @@ const scanForSymlinks = (dir: string, baseDir: string = dir) => {
 
 scanForSymlinks(fileDir);
 
-const serveAsTxt = ['diff'];
+const isText = (filePath: string) => {
+    const sample = Buffer.alloc(8192);
+    const fd = fs.openSync(filePath, 'r');
+    const read = fs.readSync(fd, sample, 0, sample.length, 0);
+    fs.closeSync(fd);
+
+    if (sample.subarray(0, read).includes(0)) return false;
+
+    try {
+        new TextDecoder('utf-8', { fatal: true }).decode(sample.subarray(0, read), { stream: true });
+        return true;
+    } catch {
+        return false;
+    }
+};
 
 const app = new Elysia()
     .get('/', ({ cookie: { session } }) => {
@@ -108,9 +122,16 @@ const app = new Elysia()
                 if (start > end || start >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
             }
 
+            const type = mime.getType(requestedPath) || 'application/octet-stream';
+            const canRunScript = /html|xml/.test(type);
+            const isAsset = /^(text\/(css|javascript)|application\/(json|pdf))$/.test(type) || (/^(image|audio|video|font)\//.test(type) && !(type === 'video/mp2t' && isText(requestedPath)));
+            const showAsText = !canRunScript && !isAsset && isText(requestedPath);
+            const download = typeof d === 'string' || canRunScript || (!isAsset && !showAsText);
+
             const headers: Record<string, string> = {
-                'content-type': serveAsTxt.includes(getExt(requestedPath)) ? 'text/plain' : (mime.getType(requestedPath) || 'application/octet-stream'),
-                'content-disposition': typeof d === 'string' ? `attachment; filename="${getNameExt(requestedPath)}"` : 'inline',
+                'content-type': showAsText ? 'text/plain; charset=utf-8' : type,
+                'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(getNameExt(requestedPath))}` : 'inline',
+                'x-content-type-options': 'nosniff',
                 'accept-ranges': 'bytes',
                 'content-length': String(size ? end - start + 1 : 0)
             };
